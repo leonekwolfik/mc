@@ -42,19 +42,43 @@ x       Rozpakuj do podkatalogu (dowolny format)
 
 z       Spakuj zaznaczone do tar.zst
     NAME=%{Nazwa archiwum (bez rozszerzenia)}
-    tar -I 'zstd -T0' -cf "$NAME.tar.zst" %s
+    LVL=%{Poziom kompresji 0-19 - 0 = bez kompresji, puste = 3}
+    LVL="${LVL:-3}"
+    case "$LVL" in *[!0-9]*) echo "Nieprawidlowy poziom: $LVL"; exit 1;; esac
+    [ "$LVL" -le 19 ] || { echo "Zakres: 0-19"; exit 1; }
+    if [ "$LVL" -eq 0 ]; then
+        tar -cf "$NAME.tar" %s
+    else
+        tar -I "zstd -T0 -$LVL" -cf "$NAME.tar.zst" %s
+    fi
 
 g       Spakuj zaznaczone do tar.gz
     NAME=%{Nazwa archiwum (bez rozszerzenia)}
-    tar -I pigz -cf "$NAME.tar.gz" %s
+    LVL=%{Poziom kompresji 0-9 - 0 = bez kompresji, puste = 6}
+    LVL="${LVL:-6}"
+    case "$LVL" in *[!0-9]*) echo "Nieprawidlowy poziom: $LVL"; exit 1;; esac
+    [ "$LVL" -le 9 ] || { echo "Zakres: 0-9"; exit 1; }
+    if [ "$LVL" -eq 0 ]; then
+        tar -cf "$NAME.tar" %s
+    else
+        tar -I "pigz -$LVL" -cf "$NAME.tar.gz" %s
+    fi
 
 p       Spakuj zaznaczone do zip
     NAME=%{Nazwa archiwum (bez rozszerzenia)}
-    zip -r "$NAME.zip" %s
+    LVL=%{Poziom kompresji 0-9 - 0 = bez kompresji, puste = 6}
+    LVL="${LVL:-6}"
+    case "$LVL" in *[!0-9]*) echo "Nieprawidlowy poziom: $LVL"; exit 1;; esac
+    [ "$LVL" -le 9 ] || { echo "Zakres: 0-9"; exit 1; }
+    zip -r -"$LVL" "$NAME.zip" %s
 
 7       Spakuj zaznaczone do 7z
     NAME=%{Nazwa archiwum (bez rozszerzenia)}
-    7z a "$NAME.7z" %s
+    LVL=%{Poziom kompresji 0-9 - 0 = bez kompresji, puste = 5}
+    LVL="${LVL:-5}"
+    case "$LVL" in *[!0-9]*) echo "Nieprawidlowy poziom: $LVL"; exit 1;; esac
+    [ "$LVL" -le 9 ] || { echo "Zakres: 0-9"; exit 1; }
+    7z a -mx="$LVL" "$NAME.7z" %s
 
 l       Zawartość archiwum (lista)
     bsdtar -tvf %f | less
