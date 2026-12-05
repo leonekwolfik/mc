@@ -30,7 +30,39 @@ runs:
 
     - name: Test - 7zip jest zainstalowany
       run: |
-        docker run --rm ${{ inputs.image }} bash -c "7z --help"
+        docker run --rm ${{ inputs.image }} bash -c "7z --help >/dev/null || 7zz --help >/dev/null"
+      shell: bash
+
+    - name: Test - narzędzia do archiwów
+      run: |
+        docker run --rm ${{ inputs.image }} bash -c "
+          tar --version >/dev/null &&
+          bsdtar --version >/dev/null &&
+          zstd --version >/dev/null &&
+          pigz --version >/dev/null 2>&1 &&
+          zip -v >/dev/null &&
+          unzip -v >/dev/null &&
+          bzip2 --help >/dev/null 2>&1 &&
+          xz --version >/dev/null &&
+          less --version >/dev/null &&
+          echo 'archive tools OK'"
+      shell: bash
+
+    - name: Test - round trip tar.zst, tar.gz i zip
+      run: |
+        docker run --rm ${{ inputs.image }} bash -c "
+          set -e
+          mkdir -p /tmp/t && echo hi > '/tmp/t/zażółć.txt'
+          cd /tmp
+          tar -I 'zstd -T0' -cf z.tar.zst t
+          tar -I pigz -cf g.tar.gz t
+          zip -rq p.zip t
+          for a in z.tar.zst g.tar.gz p.zip; do
+            rm -rf out && mkdir out
+            bsdtar -xf \$a -C out
+            test -f 'out/t/zażółć.txt'
+          done
+          echo 'round trip OK'"
       shell: bash
 
     - name: Test - tini jest zainstalowany
@@ -46,6 +78,15 @@ runs:
     - name: Test - entrypoint.sh istnieje i jest wykonywalny
       run: |
         docker run --rm ${{ inputs.image }} bash -c "test -x /entrypoint.sh && echo 'entrypoint OK'"
+      shell: bash
+
+    - name: Test - menu mc (F2) jest generowane
+      run: |
+        docker run --rm --entrypoint bash ${{ inputs.image }} -c "
+          ENTRYPOINT_TEST_MODE=1 /entrypoint.sh >/dev/null &&
+          test -f /root/.config/mc/menu &&
+          grep -q 'tar.zst' /root/.config/mc/menu &&
+          echo 'menu OK'"
       shell: bash
 
     - name: Test - port 7681 jest wyeksponowany
