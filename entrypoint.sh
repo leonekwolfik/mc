@@ -80,6 +80,15 @@ p       Spakuj zaznaczone do zip
     [ "$LVL" -le 9 ] || { echo "Zakres: 0-9"; exit 1; }
     7z a -mx="$LVL" "$NAME.7z" %s
 
+i       Utwórz obraz ISO z zaznaczonych
+    NAME=%{Nazwa pliku ISO (bez rozszerzenia)}
+    LABEL=%{Etykieta woluminu - max 32 znaki, puste = nazwa pliku}
+    LABEL="${LABEL:-$NAME}"
+    LABEL=$(printf %s "$LABEL" | cut -c1-32)
+    set --
+    for f in %s; do set -- "$@" "$(basename "$f")=$f"; done
+    xorriso -as mkisofs -r -J -joliet-long -V "$LABEL" -graft-points -o "$NAME.iso" "$@"
+
 l       Zawartość archiwum (lista)
     bsdtar -tvf %f | less
 EOF

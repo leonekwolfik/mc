@@ -25,6 +25,7 @@ RUN apk add --no-cache \
     7zip \
     cpio \
     libarchive-tools \
+    xorriso \
     && rm -rf /var/cache/apk/*
 
 # UTF-8 dla polskich znaków w nazwach plików i archiwów

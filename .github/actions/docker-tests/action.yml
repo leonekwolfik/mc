@@ -44,6 +44,7 @@ runs:
           unzip -v >/dev/null &&
           bzip2 --help >/dev/null 2>&1 &&
           xz --version >/dev/null &&
+          xorriso -version >/dev/null 2>&1 &&
           less --version >/dev/null &&
           echo 'archive tools OK'"
       shell: bash
@@ -63,6 +64,17 @@ runs:
             test -f 'out/t/zażółć.txt'
           done
           echo 'round trip OK'"
+      shell: bash
+
+    - name: Test - tworzenie ISO (xorriso) i odczyt przez bsdtar
+      run: |
+        docker run --rm ${{ inputs.image }} bash -c "
+          set -e
+          mkdir -p /tmp/s && echo hi > '/tmp/s/zażółć.txt'
+          cd /tmp
+          xorriso -as mkisofs -r -J -joliet-long -V TEST -graft-points -o t.iso s=s >/dev/null 2>&1
+          bsdtar -tf t.iso | grep -q 'zażółć.txt'
+          echo 'iso OK'"
       shell: bash
 
     - name: Test - tini jest zainstalowany
