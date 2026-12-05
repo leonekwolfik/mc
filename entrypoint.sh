@@ -66,7 +66,7 @@ chmod +x /usr/local/bin/mc-ask
 # (np. gdy /root/.config/mc jest wolumenem).
 # Menu jest odtwarzane, gdy go brak albo gdy zmieniła się wersja poniżej.
 # Poprzednia wersja zostaje zapisana jako menu.bak.
-MENU_VERSION=4
+MENU_VERSION=5
 MC_MENU="$HOME/.config/mc/menu"
 MC_MENU_VER="$HOME/.config/mc/.menu-version"
 if [ ! -f "$MC_MENU" ] || [ "$(cat "$MC_MENU_VER" 2>/dev/null)" != "$MENU_VERSION" ]; then
@@ -125,7 +125,7 @@ i       Utwórz obraz ISO z zaznaczonych
     LABEL=$(printf %s "$LABEL" | cut -c1-32)
     set --
     for f in %s; do set -- "$@" "$(basename "$f")=$f"; done
-    xorriso -as mkisofs -r -J -joliet-long -V "$LABEL" -graft-points -o "$NAME.iso" "$@"
+    xorriso -as mkisofs -r -J -joliet-long -iso-level 3 -V "$LABEL" -graft-points -o "$NAME.iso" "$@"
 
 l       Zawartość archiwum (lista)
     bsdtar -tvf %f | less

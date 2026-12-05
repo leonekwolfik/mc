@@ -72,7 +72,7 @@ runs:
           set -e
           mkdir -p /tmp/s && echo hi > '/tmp/s/zażółć.txt'
           cd /tmp
-          xorriso -as mkisofs -r -J -joliet-long -V TEST -graft-points -o t.iso s=s >/dev/null 2>&1
+          xorriso -as mkisofs -r -J -joliet-long -iso-level 3 -V TEST -graft-points -o t.iso s=s >/dev/null 2>&1
           bsdtar -tf t.iso | grep -q 'zażółć.txt'
           echo 'iso OK'"
       shell: bash
