@@ -103,6 +103,21 @@ runs:
           echo 'mc-ask OK'"
       shell: bash
 
+    - name: Test - mc-pack-each (osobne archiwum dla każdego katalogu)
+      run: |
+        docker run --rm --entrypoint bash ${{ inputs.image }} -c "
+          set -e
+          ENTRYPOINT_TEST_MODE=1 /entrypoint.sh >/dev/null
+          mkdir -p /tmp/p/k1 '/tmp/p/k 2' && cd /tmp/p
+          echo a > k1/a.txt && echo b > 'k 2/b.txt'
+          for f in 7z zip tar.zst tar.gz tar iso; do
+            MC_PACK_FMT=\$f MC_PACK_LVL=3 mc-pack-each >/dev/null </dev/null
+            test -f k1.\$f && test -f k.2.\$f
+            rm -f k1.\$f k.2.\$f
+          done
+          echo 'mc-pack-each OK'"
+      shell: bash
+
     - name: Test - menu mc (F2) jest generowane
       run: |
         docker run --rm --entrypoint bash ${{ inputs.image }} -c "

@@ -64,9 +64,79 @@ chmod +x /usr/local/bin/mc-ask
 # Menu użytkownika mc (F2) z akcjami na archiwach.
 # Tworzone tylko jeśli nie istnieje, żeby nie nadpisywać własnych zmian
 # (np. gdy /root/.config/mc jest wolumenem).
+# Pomocnik: osobne archiwum dla każdego katalogu (menu F2, pozycja 'e').
+cat > /usr/local/bin/mc-pack-each <<'PACK'
+#!/bin/bash
+# mc-pack-each [KATALOG...]
+# Tworzy osobne archiwum dla każdego katalogu (kat1 -> kat1.7z, kat2 -> kat2.7z ...).
+# Bez argumentów: wszystkie podkatalogi bieżącego katalogu.
+# Pytania: tylko format i poziom kompresji. Nazwy: nazwa katalogu, spacje -> kropki.
+# Zmienne MC_PACK_FMT i MC_PACK_LVL pomijają pytania (przydatne w CI).
+
+dirs=()
+if [ "$#" -gt 0 ]; then
+    for x in "$@"; do [ -d "$x" ] && dirs+=("${x%/}"); done
+    [ "${#dirs[@]}" -gt 0 ] || { echo "Wśród zaznaczonych nie ma katalogów."; exit 1; }
+else
+    for x in */; do [ -d "$x" ] && dirs+=("${x%/}"); done
+    [ "${#dirs[@]}" -gt 0 ] || { echo "Brak podkatalogów w tym katalogu."; exit 1; }
+fi
+
+fmt="${MC_PACK_FMT:-$(mc-ask "Format: 7z zip tar.zst tar.gz tar iso (${#dirs[@]} kat.)" 7z)}"
+case "$fmt" in
+    7z)      max=9;  def=5 ;;
+    zip)     max=9;  def=6 ;;
+    tar.gz)  max=9;  def=6 ;;
+    tar.zst) max=19; def=3 ;;
+    tar|iso) max="";  def="" ;;
+    *) echo "Nieznany format: $fmt"; exit 1 ;;
+esac
+
+lvl=""
+if [ -n "$max" ]; then
+    lvl="${MC_PACK_LVL:-$(mc-ask "Poziom kompresji 0-$max (0 = bez kompresji)" "$def")}"
+    lvl="${lvl:-$def}"
+    case "$lvl" in ''|*[!0-9]*) echo "Nieprawidłowy poziom: $lvl"; exit 1 ;; esac
+    [ "$lvl" -le "$max" ] || { echo "Zakres: 0-$max"; exit 1; }
+fi
+
+ok=0; skip=0; fail=0; n=0; total=${#dirs[@]}
+for d in "${dirs[@]}"; do
+    n=$((n+1))
+    base="${d// /.}"
+    ext="$fmt"
+    # poziom 0 dla tar.* oznacza zwykły .tar
+    if [ "$lvl" = "0" ] && { [ "$fmt" = "tar.zst" ] || [ "$fmt" = "tar.gz" ]; }; then ext="tar"; fi
+    out="$base.$ext"
+    if [ -e "$out" ]; then
+        echo "[$n/$total] POMIJAM $d ($out już istnieje)"; skip=$((skip+1)); continue
+    fi
+    echo "[$n/$total] $d -> $out"
+    case "$fmt" in
+        7z)      7z a -bso0 -bsp0 -mx="$lvl" "$out" "./$d" ;;
+        zip)     zip -r -q -"$lvl" "$out" "./$d" ;;
+        tar.zst) if [ "$lvl" = "0" ]; then tar -cf "$out" -- "$d"; else tar -I "zstd -T0 -$lvl" -cf "$out" -- "$d"; fi ;;
+        tar.gz)  if [ "$lvl" = "0" ]; then tar -cf "$out" -- "$d"; else tar -I "pigz -$lvl" -cf "$out" -- "$d"; fi ;;
+        tar)     tar -cf "$out" -- "$d" ;;
+        iso)     label=$(printf %s "$base" | cut -c1-32)
+                 xorriso -as mkisofs -r -J -joliet-long -iso-level 3 -V "$label" \
+                     -graft-points -o "$out" "$d=$d" >/dev/null 2>&1 ;;
+    esac
+    if [ $? -eq 0 ]; then ok=$((ok+1)); else echo "   BŁĄD przy $d"; rm -f "$out"; fail=$((fail+1)); fi
+done
+
+echo
+echo "Gotowe: utworzono $ok, pominięto $skip, błędy $fail."
+if (exec </dev/tty) 2>/dev/null; then
+    read -r -n1 -s -p "Naciśnij dowolny klawisz..." </dev/tty; echo
+fi
+[ "$fail" -eq 0 ]
+PACK
+chmod +x /usr/local/bin/mc-pack-each
+
 # Menu jest odtwarzane, gdy go brak albo gdy zmieniła się wersja poniżej.
 # Poprzednia wersja zostaje zapisana jako menu.bak.
-MENU_VERSION=5
+MENU_VERSION=6
 MC_MENU="$HOME/.config/mc/menu"
 MC_MENU_VER="$HOME/.config/mc/.menu-version"
 if [ ! -f "$MC_MENU" ] || [ "$(cat "$MC_MENU_VER" 2>/dev/null)" != "$MENU_VERSION" ]; then
@@ -126,6 +196,9 @@ i       Utwórz obraz ISO z zaznaczonych
     set --
     for f in %s; do set -- "$@" "$(basename "$f")=$f"; done
     xorriso -as mkisofs -r -J -joliet-long -iso-level 3 -V "$LABEL" -graft-points -o "$NAME.iso" "$@"
+
+e       Spakuj każdy katalog osobno (zaznaczone lub wszystkie)
+    mc-pack-each %t
 
 l       Zawartość archiwum (lista)
     bsdtar -tvf %f | less
