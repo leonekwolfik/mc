@@ -45,6 +45,7 @@ runs:
           bzip2 --help >/dev/null 2>&1 &&
           xz --version >/dev/null &&
           xorriso -version >/dev/null 2>&1 &&
+          pv --version >/dev/null &&
           less --version >/dev/null &&
           echo 'archive tools OK'"
       shell: bash

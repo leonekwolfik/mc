@@ -71,6 +71,7 @@ cat > /usr/local/bin/mc-pack-each <<'PACK'
 # Tworzy osobne archiwum dla każdego katalogu (kat1 -> kat1.7z, kat2 -> kat2.7z ...).
 # Bez argumentów: wszystkie podkatalogi bieżącego katalogu.
 # Pytania: tylko format i poziom kompresji. Nazwy: nazwa katalogu, spacje -> kropki.
+# Postęp: 7z i iso - procenty, tar.* - pasek pv (jeśli jest), zip - kropki.
 # Zmienne MC_PACK_FMT i MC_PACK_LVL pomijają pytania (przydatne w CI).
 
 dirs=()
@@ -100,6 +101,23 @@ if [ -n "$max" ]; then
     [ "$lvl" -le "$max" ] || { echo "Zakres: 0-$max"; exit 1; }
 fi
 
+human() {
+    awk -v b="$1" 'BEGIN { split("B KB MB GB TB", u, " "); i = 1
+        while (b >= 1024 && i < 5) { b /= 1024; i++ }
+        if (i == 1) printf "%d %s", b, u[i]; else printf "%.1f %s", b, u[i] }'
+}
+
+# Pasek postępu z xorriso: jedna linia z procentami, błędy w osobnych liniach.
+iso_progress() {
+    awk '/FAILURE|SORRY|ERROR/ { printf "\n   %s\n", $0; fflush(); next }
+         match($0, /[0-9]+(\.[0-9]+)?% done/) {
+             printf "\r   %s   ", substr($0, RSTART, RLENGTH); fflush() }
+         END { printf "\r%20s\r", "" }'
+}
+
+# Wynik potoku: 0 tylko gdy wszystkie jego elementy zakończyły się sukcesem.
+pipe_ok() { local c; for c in "$@"; do [ "$c" -eq 0 ] || return 1; done; }
+
 ok=0; skip=0; fail=0; n=0; total=${#dirs[@]}
 for d in "${dirs[@]}"; do
     n=$((n+1))
@@ -111,18 +129,38 @@ for d in "${dirs[@]}"; do
     if [ -e "$out" ]; then
         echo "[$n/$total] POMIJAM $d ($out już istnieje)"; skip=$((skip+1)); continue
     fi
-    echo "[$n/$total] $d -> $out"
+
+    kb=$(du -sk -- "$d" 2>/dev/null | cut -f1); sz=$(( ${kb:-0} * 1024 ))
+    echo "[$n/$total] $d ($(human "$sz")) -> $out"
+
+    pvargs=(-N "$base"); [ "$sz" -gt 0 ] && pvargs+=(-s "$sz")
+    rc=0
     case "$fmt" in
-        7z)      7z a -bso0 -bsp0 -mx="$lvl" "$out" "./$d" ;;
-        zip)     zip -r -q -"$lvl" "$out" "./$d" ;;
-        tar.zst) if [ "$lvl" = "0" ]; then tar -cf "$out" -- "$d"; else tar -I "zstd -T0 -$lvl" -cf "$out" -- "$d"; fi ;;
-        tar.gz)  if [ "$lvl" = "0" ]; then tar -cf "$out" -- "$d"; else tar -I "pigz -$lvl" -cf "$out" -- "$d"; fi ;;
-        tar)     tar -cf "$out" -- "$d" ;;
-        iso)     label=$(printf %s "$base" | cut -c1-32)
-                 xorriso -as mkisofs -r -J -joliet-long -iso-level 3 -V "$label" \
-                     -graft-points -o "$out" "$d=$d" >/dev/null 2>&1 ;;
+        7z)  # procenty i bieżący plik, bez nagłówka
+             7z a -bso0 -bsp1 -mx="$lvl" "$out" "./$d"; rc=$? ;;
+        zip) # jedna kropka co 20 MB
+             zip -r -q -"$lvl" -dg -ds 20m "$out" "./$d"; rc=$?; echo ;;
+        iso) label=$(printf %s "$base" | cut -c1-32)
+             xorriso -as mkisofs -r -J -joliet-long -iso-level 3 -V "$label" \
+                 -graft-points -o "$out" "$d=$d" 2>&1 | iso_progress
+             pipe_ok "${PIPESTATUS[@]}"; rc=$? ;;
+        tar|tar.gz|tar.zst)
+             if command -v pv >/dev/null 2>&1; then
+                 case "$ext" in
+                     tar)     tar -cf - -- "$d" | pv "${pvargs[@]}" > "$out" ;;
+                     tar.gz)  tar -cf - -- "$d" | pv "${pvargs[@]}" | pigz -"$lvl" -c > "$out" ;;
+                     tar.zst) tar -cf - -- "$d" | pv "${pvargs[@]}" | zstd -T0 -q -"$lvl" -c > "$out" ;;
+                 esac
+                 pipe_ok "${PIPESTATUS[@]}"; rc=$?
+             else   # bez pv: bez paska postępu
+                 case "$ext" in
+                     tar)     tar -cf "$out" -- "$d" ;;
+                     tar.gz)  tar -I "pigz -$lvl" -cf "$out" -- "$d" ;;
+                     tar.zst) tar -I "zstd -T0 -$lvl" -cf "$out" -- "$d" ;;
+                 esac; rc=$?
+             fi ;;
     esac
-    if [ $? -eq 0 ]; then ok=$((ok+1)); else echo "   BŁĄD przy $d"; rm -f "$out"; fail=$((fail+1)); fi
+    if [ "$rc" -eq 0 ]; then ok=$((ok+1)); else echo "   BŁĄD przy $d"; rm -f "$out"; fail=$((fail+1)); fi
 done
 
 echo
