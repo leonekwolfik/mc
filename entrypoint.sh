@@ -64,6 +64,82 @@ chmod +x /usr/local/bin/mc-ask
 # Menu użytkownika mc (F2) z akcjami na archiwach.
 # Tworzone tylko jeśli nie istnieje, żeby nie nadpisywać własnych zmian
 # (np. gdy /root/.config/mc jest wolumenem).
+# Pomocnik: weryfikacja świeżo utworzonych archiwów (używany w menu F2 i w mc-pack-each).
+cat > /usr/local/bin/mc-verify <<'VER'
+#!/bin/bash
+# mc-verify [-p] ARCHIWUM [ŹRÓDŁO...]
+# Sprawdza świeżo utworzone archiwum:
+#   7z, zip, tar.gz, tar.zst - test sum kontrolnych (CRC) całej zawartości
+#   tar, tar.gz, tar.zst     - dodatkowo porównanie ze źródłem na dysku (tar -d)
+#   iso                      - porównanie zawartości obrazu ze źródłami (ŹRÓDŁO...)
+# Opcje przez zmienne:  MC_VERIFY=0  wyłącza weryfikację,
+#                       MC_HASH=1    zapisuje też plik NAZWA.sha256
+# -p: na końcu czeka na klawisz (gdy wywołane z menu F2).
+# Kod wyjścia: 0 = OK, 1 = błąd weryfikacji.
+
+pause=0; [ "$1" = "-p" ] && { pause=1; shift; }
+f="$1"; shift
+
+finish() {
+    if [ "$pause" = 1 ] && (exec </dev/tty) 2>/dev/null; then
+        read -r -n1 -s -p "Naciśnij dowolny klawisz..." </dev/tty; echo
+    fi
+    exit "$1"
+}
+
+[ "${MC_VERIFY:-1}" = "0" ] && finish 0
+[ -f "$f" ] || { echo "   Weryfikacja: brak pliku $f"; finish 1; }
+
+echo "   Weryfikacja: $f"
+rc=0
+indent() { sed 's/^/      /'; }
+
+case "$f" in
+    *.7z)
+        7z t -bso0 -bsp1 "$f" || rc=1 ;;
+    *.zip)
+        out=$(unzip -tq "$f" 2>&1) || { rc=1; printf '%s\n' "$out" | head -5 | indent; } ;;
+    *.tar.gz|*.tgz)
+        out=$(pigz -t "$f" 2>&1) || { rc=1; printf '%s\n' "$out" | head -5 | indent; }
+        if [ $rc -eq 0 ]; then
+            out=$(tar -I pigz -df "$f" 2>&1) || { rc=1; printf '%s\n' "$out" | head -5 | indent; }
+        fi ;;
+    *.tar.zst)
+        out=$(zstd -t -q "$f" 2>&1) || { rc=1; printf '%s\n' "$out" | head -5 | indent; }
+        if [ $rc -eq 0 ]; then
+            out=$(tar -I zstd -df "$f" 2>&1) || { rc=1; printf '%s\n' "$out" | head -5 | indent; }
+        fi ;;
+    *.tar)
+        out=$(tar -df "$f" 2>&1) || { rc=1; printf '%s\n' "$out" | head -5 | indent; } ;;
+    *.iso)
+        args=(-indev "$f")
+        for s in "$@"; do args+=(-compare_r "$s" "/$(basename -- "${s%/}")"); done
+        out=$(xorriso "${args[@]}" 2>&1)
+        if ! printf '%s\n' "$out" | grep -q "Volume id"; then
+            rc=1; echo "      nie udało się odczytać obrazu"
+        else
+            # xorriso zwraca kod 0 także przy różnicach, więc czytamy komunikaty;
+            # różnice uprawnień i czasów to szum, liczy się zawartość i brakujące pliki
+            bad=$(printf '%s\n' "$out" | grep -iE "content +: +differs|cannot find|cannot lstat|st_size|FAILURE|SORRY")
+            [ -z "$bad" ] || { rc=1; printf '%s\n' "$bad" | head -5 | indent; }
+        fi ;;
+    *)
+        echo "      (nieznany format, pomijam)"; finish 0 ;;
+esac
+
+if [ $rc -eq 0 ]; then
+    echo "   Weryfikacja: OK"
+    if [ "${MC_HASH:-0}" = "1" ]; then
+        ( cd "$(dirname -- "$f")" && b=$(basename -- "$f") && sha256sum -- "$b" > "$b.sha256" \
+            && echo "   SHA-256: $(cut -c1-16 "$b.sha256")... zapisano w $b.sha256" )
+    fi
+else
+    echo "   Weryfikacja: BŁĄD - plik zostawiony do sprawdzenia: $f"
+fi
+finish $rc
+VER
+chmod +x /usr/local/bin/mc-verify
+
 # Pomocnik: osobne archiwum dla każdego katalogu (menu F2, pozycja 'e').
 cat > /usr/local/bin/mc-pack-each <<'PACK'
 #!/bin/bash
@@ -72,6 +148,7 @@ cat > /usr/local/bin/mc-pack-each <<'PACK'
 # Bez argumentów: wszystkie podkatalogi bieżącego katalogu.
 # Pytania: tylko format i poziom kompresji. Nazwy: nazwa katalogu, spacje -> kropki.
 # Postęp: 7z i iso - procenty, tar.* - pasek pv (jeśli jest), zip - kropki.
+# Po każdym archiwum działa weryfikacja (mc-verify); MC_VERIFY=0 ją wyłącza.
 # Zmienne MC_PACK_FMT i MC_PACK_LVL pomijają pytania (przydatne w CI).
 
 dirs=()
@@ -118,7 +195,7 @@ iso_progress() {
 # Wynik potoku: 0 tylko gdy wszystkie jego elementy zakończyły się sukcesem.
 pipe_ok() { local c; for c in "$@"; do [ "$c" -eq 0 ] || return 1; done; }
 
-ok=0; skip=0; fail=0; n=0; total=${#dirs[@]}
+ok=0; skip=0; fail=0; bad=0; n=0; total=${#dirs[@]}
 for d in "${dirs[@]}"; do
     n=$((n+1))
     base="${d// /.}"
@@ -160,21 +237,27 @@ for d in "${dirs[@]}"; do
                  esac; rc=$?
              fi ;;
     esac
-    if [ "$rc" -eq 0 ]; then ok=$((ok+1)); else echo "   BŁĄD przy $d"; rm -f "$out"; fail=$((fail+1)); fi
+    if [ "$rc" -ne 0 ]; then
+        echo "   BŁĄD przy $d"; rm -f "$out"; fail=$((fail+1))
+    else
+        ok=$((ok+1))
+        # weryfikacja (wyłączana: MC_VERIFY=0); nieudana nie usuwa pliku
+        mc-verify "$out" "$d" || bad=$((bad+1))
+    fi
 done
 
 echo
-echo "Gotowe: utworzono $ok, pominięto $skip, błędy $fail."
+echo "Gotowe: utworzono $ok, pominięto $skip, błędy $fail, weryfikacja nieudana $bad."
 if (exec </dev/tty) 2>/dev/null; then
     read -r -n1 -s -p "Naciśnij dowolny klawisz..." </dev/tty; echo
 fi
-[ "$fail" -eq 0 ]
+[ "$fail" -eq 0 ] && [ "$bad" -eq 0 ]
 PACK
 chmod +x /usr/local/bin/mc-pack-each
 
 # Menu jest odtwarzane, gdy go brak albo gdy zmieniła się wersja poniżej.
 # Poprzednia wersja zostaje zapisana jako menu.bak.
-MENU_VERSION=6
+MENU_VERSION=7
 MC_MENU="$HOME/.config/mc/menu"
 MC_MENU_VER="$HOME/.config/mc/.menu-version"
 if [ ! -f "$MC_MENU" ] || [ "$(cat "$MC_MENU_VER" 2>/dev/null)" != "$MENU_VERSION" ]; then
@@ -193,10 +276,13 @@ z       Spakuj zaznaczone do tar.zst
     case "$LVL" in *[!0-9]*) echo "Nieprawidlowy poziom: $LVL"; exit 1;; esac
     [ "$LVL" -le 19 ] || { echo "Zakres: 0-19"; exit 1; }
     if [ "$LVL" -eq 0 ]; then
-        tar -cf "$NAME.tar" %s
+        OUT="$NAME.tar"
+        tar -cf "$OUT" %s || exit 1
     else
-        tar -I "zstd -T0 -$LVL" -cf "$NAME.tar.zst" %s
+        OUT="$NAME.tar.zst"
+        tar -I "zstd -T0 -$LVL" -cf "$OUT" %s || exit 1
     fi
+    mc-verify -p "$OUT" %s
 
 g       Spakuj zaznaczone do tar.gz
     NAME=$(mc-ask -n "Nazwa archiwum (bez rozszerzenia)" %s)
@@ -205,10 +291,13 @@ g       Spakuj zaznaczone do tar.gz
     case "$LVL" in *[!0-9]*) echo "Nieprawidlowy poziom: $LVL"; exit 1;; esac
     [ "$LVL" -le 9 ] || { echo "Zakres: 0-9"; exit 1; }
     if [ "$LVL" -eq 0 ]; then
-        tar -cf "$NAME.tar" %s
+        OUT="$NAME.tar"
+        tar -cf "$OUT" %s || exit 1
     else
-        tar -I "pigz -$LVL" -cf "$NAME.tar.gz" %s
+        OUT="$NAME.tar.gz"
+        tar -I "pigz -$LVL" -cf "$OUT" %s || exit 1
     fi
+    mc-verify -p "$OUT" %s
 
 p       Spakuj zaznaczone do zip
     NAME=$(mc-ask -n "Nazwa archiwum (bez rozszerzenia)" %s)
@@ -216,7 +305,9 @@ p       Spakuj zaznaczone do zip
     LVL="${LVL:-6}"
     case "$LVL" in *[!0-9]*) echo "Nieprawidlowy poziom: $LVL"; exit 1;; esac
     [ "$LVL" -le 9 ] || { echo "Zakres: 0-9"; exit 1; }
-    zip -r -"$LVL" "$NAME.zip" %s
+    OUT="$NAME.zip"
+    zip -r -"$LVL" "$OUT" %s || exit 1
+    mc-verify -p "$OUT" %s
 
 7       Spakuj zaznaczone do 7z
     NAME=$(mc-ask -n "Nazwa archiwum (bez rozszerzenia)" %s)
@@ -224,7 +315,9 @@ p       Spakuj zaznaczone do zip
     LVL="${LVL:-5}"
     case "$LVL" in *[!0-9]*) echo "Nieprawidlowy poziom: $LVL"; exit 1;; esac
     [ "$LVL" -le 9 ] || { echo "Zakres: 0-9"; exit 1; }
-    7z a -mx="$LVL" "$NAME.7z" %s
+    OUT="$NAME.7z"
+    7z a -mx="$LVL" "$OUT" %s || exit 1
+    mc-verify -p "$OUT" %s
 
 i       Utwórz obraz ISO z zaznaczonych
     NAME=$(mc-ask -n "Nazwa pliku ISO (bez rozszerzenia)" %s)
@@ -233,7 +326,9 @@ i       Utwórz obraz ISO z zaznaczonych
     LABEL=$(printf %s "$LABEL" | cut -c1-32)
     set --
     for f in %s; do set -- "$@" "$(basename "$f")=$f"; done
-    xorriso -as mkisofs -r -J -joliet-long -iso-level 3 -V "$LABEL" -graft-points -o "$NAME.iso" "$@"
+    OUT="$NAME.iso"
+    xorriso -as mkisofs -r -J -joliet-long -iso-level 3 -V "$LABEL" -graft-points -o "$OUT" "$@" || exit 1
+    mc-verify -p "$OUT" %s
 
 e       Spakuj każdy katalog osobno (zaznaczone lub wszystkie)
     mc-pack-each %t

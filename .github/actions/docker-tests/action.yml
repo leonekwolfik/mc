@@ -91,6 +91,27 @@ runs:
           echo 'iso browse OK'"
       shell: bash
 
+    - name: Test - weryfikacja archiwów (mc-verify wykrywa uszkodzenia)
+      run: |
+        docker run --rm --entrypoint bash ${{ inputs.image }} -c "
+          set -e
+          ENTRYPOINT_TEST_MODE=1 /entrypoint.sh >/dev/null
+          mkdir -p /tmp/v/src && cd /tmp/v
+          head -c 1000000 /dev/urandom > src/big.bin
+          for f in 7z zip tar.gz tar.zst tar iso; do
+            MC_PACK_FMT=\$f MC_PACK_LVL=3 MC_VERIFY=0 mc-pack-each src >/dev/null </dev/null
+            mc-verify src.\$f src >/dev/null </dev/null
+            cp src.\$f bad.\$f
+            sz=\$(stat -c %s bad.\$f)
+            printf 'XXXXXXXX' | dd of=bad.\$f bs=1 seek=\$((sz/2)) conv=notrunc 2>/dev/null
+            if mc-verify bad.\$f src >/dev/null </dev/null; then
+              echo \"BŁĄD: uszkodzony \$f przeszedł weryfikację\"; exit 1
+            fi
+            echo \"\$f OK\"
+            rm -f src.\$f bad.\$f
+          done"
+      shell: bash
+
     - name: Test - tini jest zainstalowany
       run: |
         docker run --rm --entrypoint tini ${{ inputs.image }} -- echo "tini OK"
