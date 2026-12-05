@@ -23,7 +23,6 @@ RUN apk add --no-cache \
     zip \
     unzip \
     7zip \
-    unrar \
     cpio \
     libarchive-tools \
     && rm -rf /var/cache/apk/*
