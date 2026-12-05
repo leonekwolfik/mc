@@ -1,5 +1,6 @@
 # Dockerfile.alpine
 FROM alpine:latest
+
 RUN apk add --no-cache \
     ttyd \
     tini \
@@ -7,10 +8,28 @@ RUN apk add --no-cache \
     mc \
     ca-certificates \
     samba-client \
-    tmux  \
+    tmux \
     cifs-utils \
-    p7zip \
+    less \
+    file \
+    # --- archiwa i kompresja ---
+    tar \
+    gzip \
+    pigz \
+    bzip2 \
+    xz \
+    zstd \
+    lz4 \
+    zip \
+    unzip \
+    7zip \
+    cpio \
+    libarchive-tools \
     && rm -rf /var/cache/apk/*
+
+# UTF-8 dla polskich znaków w nazwach plików i archiwów
+ENV LANG=C.UTF-8 \
+    TERM=xterm-256color
 
 RUN ls / > /etc/system_dirs_snapshot.txt
 
