@@ -73,7 +73,8 @@ cat > /usr/local/bin/mc-verify <<'VER'
 #   tar, tar.gz, tar.zst     - dodatkowo porównanie ze źródłem na dysku (tar -d)
 #   iso                      - porównanie zawartości obrazu ze źródłami (ŹRÓDŁO...)
 # Opcje przez zmienne:  MC_VERIFY=0  wyłącza weryfikację,
-#                       MC_HASH=1    zapisuje też plik NAZWA.sha256
+#                       MC_HASH=0    nie zapisuje pliku NAZWA.sha256 (domyślnie jest zapisywany
+#                                    po każdej udanej weryfikacji)
 # -p: na końcu czeka na klawisz (gdy wywołane z menu F2).
 # Kod wyjścia: 0 = OK, 1 = błąd weryfikacji.
 
@@ -129,7 +130,7 @@ esac
 
 if [ $rc -eq 0 ]; then
     echo "   Weryfikacja: OK"
-    if [ "${MC_HASH:-0}" = "1" ]; then
+    if [ "${MC_HASH:-1}" != "0" ]; then
         ( cd "$(dirname -- "$f")" && b=$(basename -- "$f") && sha256sum -- "$b" > "$b.sha256" \
             && echo "   SHA-256: $(cut -c1-16 "$b.sha256")... zapisano w $b.sha256" )
     fi

@@ -112,6 +112,25 @@ runs:
           done"
       shell: bash
 
+    - name: Test - suma SHA-256 jest tworzona domyślnie po udanej weryfikacji
+      run: |
+        docker run --rm --entrypoint bash ${{ inputs.image }} -c "
+          set -e
+          ENTRYPOINT_TEST_MODE=1 /entrypoint.sh >/dev/null
+          mkdir -p /tmp/h/src && cd /tmp/h
+          head -c 500000 /dev/urandom > src/f.bin
+          MC_PACK_FMT=7z MC_PACK_LVL=1 mc-pack-each src >/dev/null </dev/null
+          test -f src.7z.sha256
+          sha256sum -c src.7z.sha256 >/dev/null
+          rm -f src.7z src.7z.sha256
+          MC_HASH=0 MC_PACK_FMT=7z MC_PACK_LVL=1 mc-pack-each src >/dev/null </dev/null
+          test ! -e src.7z.sha256
+          rm -f src.7z
+          MC_VERIFY=0 MC_PACK_FMT=7z MC_PACK_LVL=1 mc-pack-each src >/dev/null </dev/null
+          test ! -e src.7z.sha256
+          echo 'sha256 OK'"
+      shell: bash
+
     - name: Test - tini jest zainstalowany
       run: |
         docker run --rm --entrypoint tini ${{ inputs.image }} -- echo "tini OK"
