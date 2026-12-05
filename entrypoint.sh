@@ -28,6 +28,39 @@ echo "Startowanie MC w: $START_DIR"
 # Zmienna dostępna dla testów bez uruchamiania ttyd
 export START_DIR
 
+# Pomocnik: pytanie z wstępnie wypełnioną, edytowalną odpowiedzią (używany w menu F2).
+cat > /usr/local/bin/mc-ask <<'ASK'
+#!/bin/bash
+# mc-ask - pytanie z wstępnie wypełnioną, edytowalną odpowiedzią.
+#   mc-ask -n "Prompt" ELEMENT...   domyślna nazwa wyliczona z elementów
+#   mc-ask "Prompt" "domyślna"      domyślna podana wprost
+# Odpowiedź trafia na stdout, pytanie idzie przez terminal.
+if [ "$1" = "-n" ]; then
+    prompt="$2"; shift 2
+    if [ "$#" -eq 1 ]; then
+        def=$(basename -- "$1")
+        # pojedynczy plik: bez ostatniego rozszerzenia; katalog: bez zmian
+        if [ -f "$1" ] && [ "${def%.*}" != "" ]; then def="${def%.*}"; fi
+    else
+        # kilka zaznaczonych: nazwa bieżącego katalogu
+        def=$(basename -- "$PWD")
+    fi
+    [ "$def" = "/" ] && def="archiwum"
+    def="${def// /.}"
+else
+    prompt="$1"; def="$2"
+fi
+
+ans=""
+if (exec </dev/tty) 2>/dev/null; then
+    read -r -e -i "$def" -p "$prompt: " ans </dev/tty
+else
+    ans="$def"   # brak terminala (np. CI): użyj domyślnej
+fi
+printf '%s\n' "${ans:-$def}"
+ASK
+chmod +x /usr/local/bin/mc-ask
+
 # Menu użytkownika mc (F2) z akcjami na archiwach.
 # Tworzone tylko jeśli nie istnieje, żeby nie nadpisywać własnych zmian
 # (np. gdy /root/.config/mc jest wolumenem).
@@ -41,8 +74,8 @@ x       Rozpakuj do podkatalogu (dowolny format)
     mkdir -p "$D" && bsdtar -xf "$F" -C "$D"
 
 z       Spakuj zaznaczone do tar.zst
-    NAME=%{Nazwa archiwum (bez rozszerzenia)}
-    LVL=%{Poziom kompresji 0-19 - 0 = bez kompresji, puste = 3}
+    NAME=$(mc-ask -n "Nazwa archiwum (bez rozszerzenia)" %s)
+    LVL=$(mc-ask "Poziom kompresji 0-19 (0 = bez kompresji)" 3)
     LVL="${LVL:-3}"
     case "$LVL" in *[!0-9]*) echo "Nieprawidlowy poziom: $LVL"; exit 1;; esac
     [ "$LVL" -le 19 ] || { echo "Zakres: 0-19"; exit 1; }
@@ -53,8 +86,8 @@ z       Spakuj zaznaczone do tar.zst
     fi
 
 g       Spakuj zaznaczone do tar.gz
-    NAME=%{Nazwa archiwum (bez rozszerzenia)}
-    LVL=%{Poziom kompresji 0-9 - 0 = bez kompresji, puste = 6}
+    NAME=$(mc-ask -n "Nazwa archiwum (bez rozszerzenia)" %s)
+    LVL=$(mc-ask "Poziom kompresji 0-9 (0 = bez kompresji)" 6)
     LVL="${LVL:-6}"
     case "$LVL" in *[!0-9]*) echo "Nieprawidlowy poziom: $LVL"; exit 1;; esac
     [ "$LVL" -le 9 ] || { echo "Zakres: 0-9"; exit 1; }
@@ -65,24 +98,24 @@ g       Spakuj zaznaczone do tar.gz
     fi
 
 p       Spakuj zaznaczone do zip
-    NAME=%{Nazwa archiwum (bez rozszerzenia)}
-    LVL=%{Poziom kompresji 0-9 - 0 = bez kompresji, puste = 6}
+    NAME=$(mc-ask -n "Nazwa archiwum (bez rozszerzenia)" %s)
+    LVL=$(mc-ask "Poziom kompresji 0-9 (0 = bez kompresji)" 6)
     LVL="${LVL:-6}"
     case "$LVL" in *[!0-9]*) echo "Nieprawidlowy poziom: $LVL"; exit 1;; esac
     [ "$LVL" -le 9 ] || { echo "Zakres: 0-9"; exit 1; }
     zip -r -"$LVL" "$NAME.zip" %s
 
 7       Spakuj zaznaczone do 7z
-    NAME=%{Nazwa archiwum (bez rozszerzenia)}
-    LVL=%{Poziom kompresji 0-9 - 0 = bez kompresji, puste = 5}
+    NAME=$(mc-ask -n "Nazwa archiwum (bez rozszerzenia)" %s)
+    LVL=$(mc-ask "Poziom kompresji 0-9 (0 = bez kompresji)" 5)
     LVL="${LVL:-5}"
     case "$LVL" in *[!0-9]*) echo "Nieprawidlowy poziom: $LVL"; exit 1;; esac
     [ "$LVL" -le 9 ] || { echo "Zakres: 0-9"; exit 1; }
     7z a -mx="$LVL" "$NAME.7z" %s
 
 i       Utwórz obraz ISO z zaznaczonych
-    NAME=%{Nazwa pliku ISO (bez rozszerzenia)}
-    LABEL=%{Etykieta woluminu - max 32 znaki, puste = nazwa pliku}
+    NAME=$(mc-ask -n "Nazwa pliku ISO (bez rozszerzenia)" %s)
+    LABEL=$(mc-ask "Etykieta woluminu (max 32 znaki)" "$NAME")
     LABEL="${LABEL:-$NAME}"
     LABEL=$(printf %s "$LABEL" | cut -c1-32)
     set --

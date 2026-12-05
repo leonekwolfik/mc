@@ -92,6 +92,17 @@ runs:
         docker run --rm ${{ inputs.image }} bash -c "test -x /entrypoint.sh && echo 'entrypoint OK'"
       shell: bash
 
+    - name: Test - mc-ask podpowiada nazwę (spacje na kropki)
+      run: |
+        docker run --rm --entrypoint bash ${{ inputs.image }} -c "
+          ENTRYPOINT_TEST_MODE=1 /entrypoint.sh >/dev/null &&
+          mkdir -p '/tmp/Moj katalog' && touch '/tmp/raport roczny.txt' &&
+          test \"\$(mc-ask -n Nazwa '/tmp/Moj katalog')\" = 'Moj.katalog' &&
+          test \"\$(mc-ask -n Nazwa '/tmp/raport roczny.txt')\" = 'raport.roczny' &&
+          test \"\$(mc-ask Poziom 3)\" = '3' &&
+          echo 'mc-ask OK'"
+      shell: bash
+
     - name: Test - menu mc (F2) jest generowane
       run: |
         docker run --rm --entrypoint bash ${{ inputs.image }} -c "
