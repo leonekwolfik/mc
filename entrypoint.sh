@@ -64,9 +64,14 @@ chmod +x /usr/local/bin/mc-ask
 # Menu użytkownika mc (F2) z akcjami na archiwach.
 # Tworzone tylko jeśli nie istnieje, żeby nie nadpisywać własnych zmian
 # (np. gdy /root/.config/mc jest wolumenem).
+# Menu jest odtwarzane, gdy go brak albo gdy zmieniła się wersja poniżej.
+# Poprzednia wersja zostaje zapisana jako menu.bak.
+MENU_VERSION=4
 MC_MENU="$HOME/.config/mc/menu"
-if [ ! -f "$MC_MENU" ]; then
+MC_MENU_VER="$HOME/.config/mc/.menu-version"
+if [ ! -f "$MC_MENU" ] || [ "$(cat "$MC_MENU_VER" 2>/dev/null)" != "$MENU_VERSION" ]; then
     mkdir -p "$(dirname "$MC_MENU")"
+    [ -f "$MC_MENU" ] && cp "$MC_MENU" "$MC_MENU.bak"
     cat > "$MC_MENU" <<'EOF'
 x       Rozpakuj do podkatalogu (dowolny format)
     F=%f
@@ -115,7 +120,7 @@ p       Spakuj zaznaczone do zip
 
 i       Utwórz obraz ISO z zaznaczonych
     NAME=$(mc-ask -n "Nazwa pliku ISO (bez rozszerzenia)" %s)
-    LABEL=$(mc-ask "Etykieta woluminu (max 32 znaki)" "$NAME")
+    LABEL="$NAME"
     LABEL="${LABEL:-$NAME}"
     LABEL=$(printf %s "$LABEL" | cut -c1-32)
     set --
@@ -125,6 +130,7 @@ i       Utwórz obraz ISO z zaznaczonych
 l       Zawartość archiwum (lista)
     bsdtar -tvf %f | less
 EOF
+    echo "$MENU_VERSION" > "$MC_MENU_VER"
 fi
 
 # Tryb testowy - tylko wykryj katalog, nie uruchamiaj ttyd
