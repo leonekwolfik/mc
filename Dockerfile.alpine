@@ -27,6 +27,7 @@ RUN apk add --no-cache \
     libarchive-tools \
     xorriso \
     pv \
+    gawk \
     && rm -rf /var/cache/apk/*
 
 # UTF-8 dla polskich znaków w nazwach plików i archiwów

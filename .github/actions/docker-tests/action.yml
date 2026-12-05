@@ -46,6 +46,7 @@ runs:
           xz --version >/dev/null &&
           xorriso -version >/dev/null 2>&1 &&
           pv --version >/dev/null &&
+          gawk --version >/dev/null &&
           less --version >/dev/null &&
           echo 'archive tools OK'"
       shell: bash
@@ -76,6 +77,18 @@ runs:
           xorriso -as mkisofs -r -J -joliet-long -iso-level 3 -V TEST -graft-points -o t.iso s=s >/dev/null 2>&1
           bsdtar -tf t.iso | grep -q 'zażółć.txt'
           echo 'iso OK'"
+      shell: bash
+
+    - name: Test - mc potrafi czytać ISO (skrypt extfs iso9660)
+      run: |
+        docker run --rm ${{ inputs.image }} bash -c "
+          set -e
+          mkdir -p /tmp/s/podkat && echo hi > /tmp/s/podkat/hello.txt && cd /tmp
+          xorriso -as mkisofs -r -J -iso-level 3 -V T -graft-points -o t.iso s=s >/dev/null 2>&1
+          /usr/lib/mc/extfs.d/iso9660 list t.iso | grep -q hello.txt
+          /usr/lib/mc/extfs.d/iso9660 copyout t.iso s/podkat/hello.txt /tmp/out.txt
+          test \"\$(cat /tmp/out.txt)\" = hi
+          echo 'iso browse OK'"
       shell: bash
 
     - name: Test - tini jest zainstalowany
